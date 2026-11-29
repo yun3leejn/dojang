@@ -421,6 +421,8 @@ const OPEN_AT = [8,50];                                              // 이때�
 const CLOSE_AT = { 6:[15,10], 7:[16,5] };                            // 6교시 끝 15:10, 7교시 끝 16:05 → 이후 도장 불가
 /* 특별 시정 (날짜별). 30분 수업·쉬는 시간 10분·점심 1시간 → 6교시 13:40 종료
    ※ 바꾸면 Firestore 보안 규칙의 특별 시정 숫자도 함께 바꿔야 해요. */
+/* 프로젝트 시작일: 이 날짜 이전에 찍힌 도장(시험 도장)은 세지 않아요 */
+const PROJECT_START = "2026-11-30";
 const SPECIAL = {
   "2026-11-30": { name:"단축 수업", bell:[[9,0],[9,40],[10,20],[11,0],[12,30],[13,10]], close:[13,40], max:6 }
 };
@@ -686,7 +688,8 @@ function setBgmButtons(name){ document.querySelectorAll("[data-bgm]").forEach(b=
 
 /* ---------- Data ---------- */
 function onAwards(i, list, isFirst){
-  list = list.filter(a => !removed.has(a.id));   // 취소 중인 도장이 옛 스냅샷으로 되살아나지 않게
+  list = list.filter(a => !removed.has(a.id)      // 취소 중인 도장이 옛 스냅샷으로 되살아나지 않게
+                      && (a.day || "") >= PROJECT_START);   // 시작일 이전 시험 도장은 제외
   const old = new Set(S.awards[i].map(a=>a.id));
   const fresh = list.filter(a=>!old.has(a.id) && !seen.has(a.id) && a.t > loadT-4000);
   const gone = S.awards[i].filter(a=>!list.some(b=>b.id===a.id));
@@ -1054,7 +1057,7 @@ async function connect(){
 function localMode(){
   S.mode="local"; S.canEdit=true;
   const d=store.get("stampboard-v1");
-  if(d){ for(let i=1;i<=N;i++) S.awards[i]=Array.isArray(d.awards?.[i])?d.awards[i]:[]; S.goal=clampGoal(d.goal); S.week=clampWeek(d.week); }
+  if(d){ for(let i=1;i<=N;i++) S.awards[i]=Array.isArray(d.awards?.[i])?d.awards[i].filter(x=>(x.day||"")>=PROJECT_START):[]; S.goal=clampGoal(d.goal); S.week=clampWeek(d.week); }
   Object.values(S.awards).flat().forEach(a=>seen.add(a.id));
   applyRole(); renderAll(); prevLeader = null; renderRanks(true);
   setLive(false,"이 기기");
