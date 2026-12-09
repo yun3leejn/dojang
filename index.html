@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="나를 찾고 내일을 잇다 — 3학년 12개 반 진로프로젝트 실시간 도장판">
 <title>나를 찾고 내일을 잇다</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0D1230">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="내일 도장판">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Do+Hyeon&family=Gowun+Dodum&display=swap">
@@ -119,6 +127,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;margin-top:
 .nick-warn{margin:0 0 10px;padding:9px 10px;border-radius:10px;background:rgba(255,107,122,.12);border:1px solid rgba(255,107,122,.45);color:#ffd0d6;font-family:var(--f-num);font-size:15px}
 .nickbox small{color:var(--dim);font-size:12px}
 .nick-ok.confirm{background:var(--sang)}
+.ios-steps{text-align:left;margin:4px 0 12px;padding-left:22px;font-size:15px;line-height:1.7;color:var(--ink)}
+.ios-steps b{color:var(--sang);font-weight:700}
+.ios-ic{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--card);border:1px solid var(--line);font-size:13px}
+#installBtn{background:linear-gradient(90deg,var(--sang),var(--ha));color:#16112e;border-color:transparent;font-weight:700}
 .nick-ok{width:100%;border:none;border-radius:12px;padding:12px 0;background:var(--accent);color:#120d33;font-family:var(--f-num);font-size:19px}
 .feed .what .by{color:var(--sang)}
 .c-btns{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px}
@@ -229,6 +241,7 @@ body.shake .wrap{animation:shake .35s}
         <button class="tbtn" id="soundBtn" aria-pressed="false">소리 켜기</button>
         <button class="tbtn" id="studentBtn" aria-pressed="false" hidden>학생 화면</button>
         <button class="tbtn" id="fsBtn">전체화면</button>
+        <button class="tbtn" id="installBtn" hidden>📲 앱 설치</button>
       </div>
     </div>
   </header>
@@ -300,6 +313,19 @@ body.shake .wrap{animation:shake .35s}
     <button type="submit" class="nick-ok" id="nickOk">이 닉네임으로 정하기</button>
     <button type="button" class="pin-cancel" id="nickCancel">취소하고 로그아웃</button>
   </form>
+</div>
+<div class="pin" id="iosDlg" hidden role="dialog" aria-modal="true" aria-labelledby="iosTitle">
+  <div class="pin-box">
+    <div class="pin-lock" aria-hidden="true">📲</div>
+    <h3 id="iosTitle">아이폰에 앱 설치하기</h3>
+    <ol class="ios-steps" id="iosSteps">
+      <li>사파리 화면 아래(또는 위)의 <b>공유 버튼</b> <span class="ios-ic">⬆︎</span> 을 눌러요</li>
+      <li>목록을 내려 <b>'홈 화면에 추가'</b>를 눌러요</li>
+      <li>오른쪽 위 <b>'추가'</b>를 누르면 홈 화면에 <b>내일 도장판</b> 아이콘이 생겨요</li>
+    </ol>
+    <p class="pin-sub" id="iosNote"></p>
+    <button type="button" class="nick-ok" id="iosOk">알겠어요</button>
+  </div>
 </div>
 <div id="stage" aria-hidden="true"></div>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -1044,7 +1070,8 @@ const LOGIN_ERR = {
 };
 function showLoginError(e){
   const code = e?.code || "unknown";
-  const msg = LOGIN_ERR[code] || "로그인하지 못했어요.";
+  let msg = LOGIN_ERR[code] || "로그인하지 못했어요.";
+  if (typeof IS_IOS !== "undefined" && IS_IOS && STANDALONE) msg += " 아이폰 앱 화면에서 로그인이 안 되면, 사파리에서 도장판 주소를 열어 로그인해 주세요.";
   notice(`로그인 오류 — ${msg}  (오류 코드: ${code})`);
   toast("로그인하지 못했어요. 위쪽 노란 안내를 확인해 주세요");
 }
@@ -1148,6 +1175,27 @@ $("#feed").addEventListener("click", e=>{
   removeStamp(cls, a);
 });
 $("#loginBtn").addEventListener("click", toggleLogin);
+
+/* ---------- 앱 설치 (홈 화면에 추가) ---------- */
+const STANDALONE = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let installEvt = null;
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; if (!STANDALONE) $("#installBtn").hidden = false; });
+addEventListener("appinstalled", () => { $("#installBtn").hidden = true; installEvt = null; toast("앱을 설치했어요! 홈 화면의 '내일 도장판' 아이콘으로 열 수 있어요"); });
+if (IS_IOS && !STANDALONE) $("#installBtn").hidden = false;          // 아이폰은 설치 안내 창으로
+$("#installBtn").addEventListener("click", async () => {
+  if (installEvt){ installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; return; }
+  if (IS_IOS){
+    const safari = /Safari/i.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS|KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
+    $("#iosNote").textContent = safari ? "" : "※ 지금은 사파리가 아닌 화면이에요. 먼저 사파리에서 이 주소를 열어 주세요.";
+    $("#iosDlg").hidden = false; return;
+  }
+  toast("브라우저 메뉴(⋮)에서 '앱 설치' 또는 '홈 화면에 추가'를 눌러 주세요");
+});
+$("#iosOk").addEventListener("click", () => { $("#iosDlg").hidden = true; });
 $("#nickForm").addEventListener("submit", e=>{ e.preventDefault(); nickSubmit(); });
 $("#nickIn").addEventListener("input", ()=>{ if (nickPending){ nickPending=""; $("#nickErr").textContent=""; $("#nickOk").textContent="이 닉네임으로 정하기"; $("#nickOk").classList.remove("confirm"); } });
 $("#nickCancel").addEventListener("click", ()=>closeNick(null));
