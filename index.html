@@ -107,8 +107,6 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;margin-top:
 .c-per.ok::before{background:var(--jung);box-shadow:0 0 8px var(--jung)}
 .c-per.closed{color:#ffc2c9;background:rgba(255,107,122,.08);border:1px solid rgba(255,107,122,.35)}
 .c-per.closed::before{background:var(--warn)}
-.c-per.mine{color:#e6e0ff;background:rgba(155,140,255,.12);border:1px solid rgba(155,140,255,.45)}
-.c-per.mine::before{background:var(--accent)}
 .c-last{font-size:13px;color:var(--mute);min-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .c-last b{font-family:var(--f-num);font-weight:400;color:var(--ink);font-size:15px}
 .c-last .by{color:var(--sang)}
@@ -398,36 +396,21 @@ function renderCard(i, mode){
   prevCount[i] = t;
 }
 /* 이번 교시 도장 여부 표시 + 이미 받았으면 상·중·하 버튼 잠금 */
-/* 로그인한 선생님이 이번 교시에 도장을 찍은 반 (없으면 0) — 한 교시에 한 반만 */
-function myClassThisPeriod(){
-  if (!me || !P.open) return 0;
-  for (let i=1;i<=N;i++){
-    const g = gotThisPeriod(i);
-    if (g && (g.uid ? g.uid === me.uid : (S.nick && g.by === S.nick))) return i;
-  }
-  return 0;
-}
 function renderPer(i){
   const c = $("#c"+i); if (!c) return;
   const got = P.open ? gotThisPeriod(i) : null;
-  const mine = S.canEdit ? myClassThisPeriod() : 0;
-  const lockedByMe = !!mine && mine !== i && !got;     // 이번 교시에 이미 다른 반에 찍음
   const chip = c.querySelector("[data-per]");
   chip.textContent = !P.open
     ? (P.why==="weekend" ? "주말 · 도장 없음" : P.why==="before" ? `수업 전 · ${hm(OPEN_AT)}부터 도장 가능` : `도장 마감 · ${P.max}교시 ${P.closeTxt} 종료`)
-    : got ? `${P.cur}교시 도장 완료 · ${got.lv} +${got.n}${got.by?` · ${got.by}`:""}`
-    : lockedByMe ? `${P.cur}교시 · ${S.nick||"선생님"}은 ${mine}반에 찍었어요`
-    : `${P.cur}교시 도장 대기 중`;
+    : got ? `${P.cur}교시 도장 완료 · ${got.lv} +${got.n}${got.by?` · ${got.by}`:""}` : `${P.cur}교시 도장 대기 중`;
   chip.classList.toggle("ok", P.open && !!got);
   chip.classList.toggle("closed", !P.open);
-  chip.classList.toggle("mine", lockedByMe);
   const ub = c.querySelector(".undo");
   ub.disabled = !canCancel(got);
   ub.title = ub.disabled ? "취소는 도장을 찍은 그 교시 안에서만 할 수 있어요" : "이번 교시 도장 취소";
   c.querySelectorAll(".aw").forEach(b => {
-    b.disabled = !P.open || !!got || lockedByMe;
-    b.title = !P.open ? closedMsg() : got ? `${P.cur}교시에는 이미 도장을 줬어요`
-      : lockedByMe ? `한 교시에 한 반만 찍을 수 있어요 (${mine}반에 찍음)` : "";
+    b.disabled = !P.open || !!got;
+    b.title = !P.open ? closedMsg() : got ? `${P.cur}교시에는 이미 도장을 줬어요` : "";
   });
 }
 
@@ -715,7 +698,6 @@ function onAwards(i, list, isFirst){
   gone.forEach(a=>cancelFx(a.id));               // 다른 기기에서 취소된 도장의 효과도 정리
   const mode = isFirst ? undefined : fresh.length ? "add" : gone.length ? "remove" : undefined;
   renderCard(i, mode);
-  for (let k=1;k<=N;k++) if (k!==i) renderPer(k);
   renderRanks(!fresh.length); renderFeed();
   if(!isFirst) fresh.sort((a,b)=>a.t-b.t).forEach(a=>celebrate(i,a));
 }
@@ -733,8 +715,6 @@ async function award(cls, name){
   if (S.mode==="live" && !S.nick){ await nickFlow(); if (!S.nick) return; }
   const got = gotThisPeriod(cls);
   if (got){ toast(`${cls}반은 ${P.cur}교시에 이미 도장(${got.lv})을 받았어요. 바꾸려면 먼저 취소해 주세요`); return; }
-  const mine = myClassThisPeriod();
-  if (S.mode==="live" && mine && mine !== cls){ toast(`${S.nick||"선생님"}은 ${P.cur}교시에 이미 ${mine}반에 도장을 찍었어요. 한 교시에 한 반만 찍을 수 있어요`); return; }
   const id = stampId(P.day, P.cur), key = `${cls}/${id}`;
   if (inflight.has(key)) return;               // 빠른 연속 클릭 방지
   if (uToast){ uToast.remove(); uToast=null; } // 이전 취소의 '되돌리기'와 겹치지 않게
@@ -743,28 +723,22 @@ async function award(cls, name){
   if(S.mode==="live"){
     inflight.add(key);
     // 문서 id = 날짜+교시 → 여러 기기에서 동시에 눌러도 그 교시 도장은 하나만 남음
-    try { await chain(key, ()=>db.stampWithSlot(cls, id, a)); }
+    try { await chain(key, ()=>db.doc(`classes/c${cls}/stamps/${id}`).setStamp(a)); }
     catch(e){
-      if (e?.code==="permission-denied") await explainDenied(cls, id);
+      if (e?.code==="permission-denied"){
+        refreshPeriod(true);
+        if (!P.open){ toast(closedMsg()); return; }
+        // 선생님 기록이 정말 없을 때만 로그아웃, 아니면 다시 눌러 달라고 안내
+        let ok = false; try { ok = !!(me && (await fb.fs.getDoc(fb.fs.doc(fb.fdb, "admins", me.uid))).exists()); } catch {}
+        if (!ok) adminExpired();
+        else toast("도장이 저장되지 않았어요. 잠시 뒤 다시 눌러 주세요");
+      }
       else toast("도장을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     }
     finally { inflight.delete(key); }
   } else {
     onAwards(cls, [...S.awards[cls], {...a, id}], false); saveLocal();
   }
-}
-
-/* 서버가 거절한 이유 찾기: 시간 / 이번 교시 다른 반에 이미 찍음(다른 기기) / 다른 선생님이 먼저 찍음 / 권한 만료 */
-async function explainDenied(cls, id){
-  refreshPeriod(true);
-  if (!P.open){ toast(closedMsg()); return; }
-  try {
-    const slot = me ? await db.getDoc(`teacherSlots/${me.uid}_${id}`) : null;
-    if (slot && slot.cls !== `c${cls}`){ toast(`이번 교시에는 이미 ${String(slot.cls).slice(1)}반에 도장을 찍었어요. 한 교시에 한 반만 찍을 수 있어요`); return; }
-    const st = await db.getDoc(`classes/c${cls}/stamps/${id}`);
-    if (st){ toast(`${cls}반은 방금 ${st.by || "다른 선생님"}이 먼저 도장을 찍었어요`); return; }
-  } catch {}
-  adminExpired();
 }
 
 /* 도장 취소: 화면에서 즉시 빠지고, 축하 효과도 멈추고, 6초 안에 되돌리기 가능 */
@@ -789,7 +763,7 @@ async function removeStamp(cls, a){
   applyRemove(cls, a);
   undoToast(`${cls}반 ${a.lv} 도장(+${a.n})을 취소했어요`, ()=>restoreStamp(cls, a));
   if(S.mode==="live"){
-    try { await chain(`${cls}/${a.id}`, ()=>db.removeStampWithSlot(cls, a.id, a.uid || "")); }
+    try { await chain(`${cls}/${a.id}`, ()=>db.doc(`classes/c${cls}/stamps/${a.id}`).delete()); }
     catch(e) { applyRestore(cls, a); if(uToast){ uToast.remove(); uToast=null; } toast(e?.code==="permission-denied" ? "교시가 끝나서 이 도장은 취소할 수 없어요" : "취소하지 못했어요. 다시 눌러 주세요."); }
   } else saveLocal();
 }
@@ -797,11 +771,9 @@ async function restoreStamp(cls, a){
   if (a.day && S.awards[cls].some(x=>x.day===a.day && x.p===a.p)){ toast(`${cls}반 ${a.p}교시에는 이미 다른 도장이 있어서 되돌릴 수 없어요`); return; }
   refreshPeriod();
   if (S.mode==="live" && (!canCancel(a) || a.by !== S.nick)){ toast("되돌릴 수 없어요. 도장을 다시 찍어 주세요"); return; }
-  const mineNow = myClassThisPeriod();
-  if (S.mode==="live" && mineNow && mineNow !== cls){ toast(`이번 교시에는 이미 ${mineNow}반에 도장을 찍어서 되돌릴 수 없어요`); return; }
   applyRestore(cls, a);
   if(S.mode==="live"){
-    try { await chain(`${cls}/${a.id}`, ()=>db.stampWithSlot(cls, a.id, stripId(a))); toast(`${cls}반 도장을 되돌렸어요`); }
+    try { await chain(`${cls}/${a.id}`, ()=>db.doc(`classes/c${cls}/stamps/${a.id}`).setStamp(stripId(a))); toast(`${cls}반 도장을 되돌렸어요`); }
     catch { removed.add(a.id); S.awards[cls]=S.awards[cls].filter(x=>x.id!==a.id); renderCard(cls,"remove"); renderRanks(true); renderFeed(); toast("되돌리지 못했어요. 도장을 다시 찍어 주세요."); }
   } else { saveLocal(); toast(`${cls}반 도장을 되돌렸어요`); }
 }
@@ -837,26 +809,25 @@ async function loadFirebase(){
       const ref = fsM.doc(fdb, path);
       return {
         set: data => fsM.setDoc(ref, data),
-        setStamp: data => fsM.setDoc(ref, { ...data, ts: fsM.serverTimestamp() }),
+        /* 도장 저장. 서버에 예전 '한 교시 한 반' 규칙이 아직 남아 있으면 그 규칙이 요구하는 기록도 함께 써서 저장
+           (규칙을 되돌리는 동안에도 도장 찍기가 끊기지 않게 하는 임시 호환) */
+        setStamp: async data => {
+          const uid = auth.currentUser?.uid || "";
+          const payload = { ...data, uid, ts: fsM.serverTimestamp() };
+          try { return await fsM.setDoc(ref, payload); }
+          catch(e){
+            if (e?.code !== "permission-denied" || !uid) throw e;
+            const id = path.split("/").pop(), cls = path.split("/")[1];
+            const b = fsM.writeBatch(fdb);
+            b.set(fsM.doc(fdb, "teacherSlots", `${uid}_${id}`), { cls, ts: fsM.serverTimestamp() });
+            b.set(ref, payload);
+            return b.commit();
+          }
+        },
         delete: () => fsM.deleteDoc(ref),
         onSnapshot: (cb, err) => fsM.onSnapshot(ref, { includeMetadataChanges: true }, s => cb(wrapDoc(s)), err)
       };
     },
-    /* 도장과 '이 선생님은 이번 교시에 이 반에 찍음' 기록(teacherSlots)을 함께 저장 — 둘 다 되거나 둘 다 안 됨 */
-    stampWithSlot: (cls, id, data) => {
-      const uid = auth.currentUser.uid, b = fsM.writeBatch(fdb);
-      b.set(fsM.doc(fdb, "teacherSlots", `${uid}_${id}`), { cls: `c${cls}`, ts: fsM.serverTimestamp() });
-      b.set(fsM.doc(fdb, `classes/c${cls}/stamps/${id}`), { ...data, uid, ts: fsM.serverTimestamp() });
-      return b.commit();
-    },
-    /* 도장 취소 + 찍은 선생님의 이번 교시 기록도 지워서 다른 반에 다시 찍을 수 있게 */
-    removeStampWithSlot: (cls, id, ownerUid) => {
-      const b = fsM.writeBatch(fdb);
-      b.delete(fsM.doc(fdb, `classes/c${cls}/stamps/${id}`));
-      if (ownerUid) b.delete(fsM.doc(fdb, "teacherSlots", `${ownerUid}_${id}`));
-      return b.commit();
-    },
-    getDoc: path => fsM.getDoc(fsM.doc(fdb, path)).then(s => s.exists() ? s.data() : null),
     collection: path => ({
       onSnapshot: (cb, err) => fsM.onSnapshot(fsM.collection(fdb, path), { includeMetadataChanges: true }, cb, err)
     })
@@ -1095,7 +1066,7 @@ async function connect(){
   for(let i=1;i<=N;i++){
     let first=true; const counted={v:false};
     db.collection(`classes/c${i}/stamps`).onSnapshot(snap=>{
-      const list = snap.docs.map(d=>{ const x=d.data()||{}; return { id:d.id, lv: LV[x.lv]?x.lv:"하", n: LV[x.lv]?LV[x.lv].n:1, wk:+x.wk||1, memo: typeof x.memo==="string"?x.memo:"", t:+x.t||0, day: typeof x.day==="string"?x.day:"", p: Math.min(7,Math.max(0,+x.p||0)), by: typeof x.by==="string"?x.by.slice(0,12):"", uid: typeof x.uid==="string"?x.uid:"" }; });
+      const list = snap.docs.map(d=>{ const x=d.data()||{}; return { id:d.id, lv: LV[x.lv]?x.lv:"하", n: LV[x.lv]?LV[x.lv].n:1, wk:+x.wk||1, memo: typeof x.memo==="string"?x.memo:"", t:+x.t||0, day: typeof x.day==="string"?x.day:"", p: Math.min(7,Math.max(0,+x.p||0)), by: typeof x.by==="string"?x.by.slice(0,12):"" }; });
       onAwards(i, list, first); first=false;
       if(!counted.v && !snap.metadata.fromCache){ counted.v=true; done(snap); }
     }, fail);
@@ -1118,7 +1089,6 @@ function applyRole(){
   if(!S.canEdit) S.student = true;
   document.body.classList.toggle("student", S.student);
   $("#studentBtn").setAttribute("aria-pressed", String(S.canEdit && S.student));
-  if (S.mode !== "loading") for (let i=1;i<=N;i++) renderPer(i);   // 로그인·로그아웃 때 '한 교시 한 반' 잠금 다시 그리기
 }
 
 /* ---------- Wiring ---------- */
