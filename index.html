@@ -783,7 +783,12 @@ async function award(cls, name){
     // 문서 id = 날짜+교시 → 여러 기기에서 동시에 눌러도 그 교시 도장은 하나만 남음
     try { await chain(key, ()=>db.stampWithSlot(cls, id, a)); }
     catch(e){
-      if (e?.code==="permission-denied") await explainDenied(cls, id);
+      if (e?.code==="permission-denied"){
+        if (await explainDenied(cls, id, true)){
+          try { await chain(key, ()=>db.stampWithSlot(cls, id, { ...a, t: Date.now() })); notice(""); }
+          catch(e2){ if (e2?.code==="permission-denied") await explainDenied(cls, id, false); else toast("도장을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요."); }
+        }
+      }
       else toast("도장을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     }
     finally { inflight.delete(key); }
@@ -793,16 +798,27 @@ async function award(cls, name){
 }
 
 /* 서버가 거절한 이유 찾기: 시간 / 이번 교시 다른 반에 이미 찍음(다른 기기) / 다른 선생님이 먼저 찍음 / 권한 만료 */
-async function explainDenied(cls, id){
+/* 서버가 도장을 거절했을 때 이유를 찾아서 알려 줘요. 이유를 모를 때는 로그아웃시키지 않아요.
+   반환값 true = 남아 있던 기록을 정리했으니 한 번 더 저장해 보기 */
+async function explainDenied(cls, id, canRetry){
   refreshPeriod(true);
-  if (!P.open){ toast(closedMsg()); return; }
-  try {
-    const slot = me ? await db.getDoc(`teacherSlots/${me.uid}_${id}`) : null;
-    if (slot && slot.cls !== `c${cls}`){ toast(`이번 교시에는 이미 ${String(slot.cls).slice(1)}반에 도장을 찍었어요. 한 교시에 한 반만 찍을 수 있어요`); return; }
-    const st = await db.getDoc(`classes/c${cls}/stamps/${id}`);
-    if (st){ toast(`${cls}반은 방금 ${st.by || "다른 선생님"}이 먼저 도장을 찍었어요`); return; }
-  } catch {}
-  adminExpired();
+  if (!P.open){ toast(closedMsg()); return false; }
+  const safe = async f => { try { return await f(); } catch { return undefined; } };
+  const slot  = me ? await safe(()=>db.getDoc(`teacherSlots/${me.uid}_${id}`)) : null;
+  const st    = await safe(()=>db.getDoc(`classes/c${cls}/stamps/${id}`));
+  const admin = me ? await safe(()=>db.getDoc(`admins/${me.uid}`)) : null;
+  if (slot && slot.cls !== `c${cls}`){ toast(`이번 교시에는 이미 ${String(slot.cls).slice(1)}반에 도장을 찍었어요. 한 교시에 한 반만 찍을 수 있어요`); return false; }
+  if (st){ toast(`${cls}반은 이번 교시에 ${st.by || "다른 선생님"}이 이미 도장을 찍었어요`); return false; }
+  if (slot && slot.cls === `c${cls}` && !st && canRetry){
+    // 도장은 없는데 '이 반에 찍음' 기록만 남아 있는 경우 → 정리하고 다시 저장
+    const ok = await safe(()=>db.doc(`teacherSlots/${me.uid}_${id}`).delete().then(()=>true));
+    if (ok) return true;
+  }
+  if (admin === null){ adminExpired(); return false; }   // 서버에 선생님 기록이 정말 없을 때만 로그아웃
+  const k = kstNow(), now = `${Math.floor(k.ms/3600000)}:${String(Math.floor(k.ms/60000)%60).padStart(2,"0")}`;
+  notice(`도장이 저장되지 않았어요. 화면을 새로고침한 뒤 다시 눌러 주세요. 계속 안 되면 [로그아웃] 후 다시 로그인해 주세요. (이 기기 시각 ${now} · ${P.cur}교시)`);
+  toast("도장이 저장되지 않았어요. 위쪽 안내를 확인해 주세요");
+  return false;
 }
 
 /* 도장 취소: 화면에서 즉시 빠지고, 축하 효과도 멈추고, 6초 안에 되돌리기 가능 */
@@ -1053,6 +1069,7 @@ async function restoreSession(u, attempt = 0){
 /* 서버에서 암호가 바뀌어 권한이 사라졌을 때 */
 async function adminExpired(){
   if (!me) return;
+  notice("");
   forgetTeacher();
   S.canEdit = false; applyRole();
   toast("선생님 인증이 만료됐어요. 다시 로그인해서 새 암호를 입력해 주세요");
@@ -1175,6 +1192,23 @@ $("#feed").addEventListener("click", e=>{
   removeStamp(cls, a);
 });
 $("#loginBtn").addEventListener("click", toggleLogin);
+
+/* ---------- 최신 버전 자동 반영: 예전 화면이 남아 있으면 스스로 새로고침 ---------- */
+const APP_VERSION = "2026-12-10a";
+async function checkVersion(){
+  if (pinBusy || !$("#pin").hidden || !$("#nickDlg").hidden) return;          // 로그인 중에는 건드리지 않기
+  try {
+    const v = await fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(r => r.ok ? r.json() : null);
+    if (!v || !v.version || v.version === APP_VERSION) return;
+    let done = ""; try { done = sessionStorage.getItem("stampboard-updated-to") || ""; } catch {}
+    if (done === v.version) return;                                          // 같은 버전으로 두 번 새로고침하지 않기
+    try { sessionStorage.setItem("stampboard-updated-to", v.version); } catch {}
+    location.reload();
+  } catch {}
+}
+setTimeout(checkVersion, 4000);
+setInterval(checkVersion, 5*60*1000);
+document.addEventListener("visibilitychange", ()=>{ if (document.visibilityState === "visible") checkVersion(); });
 
 /* ---------- 앱 설치 (홈 화면에 추가) ---------- */
 const STANDALONE = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
