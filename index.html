@@ -815,6 +815,12 @@ async function explainDenied(cls, id, canRetry){
     if (ok) return true;
   }
   if (admin === null){ adminExpired(); return false; }   // 서버에 선생님 기록이 정말 없을 때만 로그아웃
+  // 선생님 기록은 있는데 거절됨 → 8자리 암호가 바뀌었을 가능성: 그 자리에서 새 암호를 받고 다시 저장
+  if (canRetry && me){
+    const ok = await pinFlow(me, "8자리 암호가 바뀌었어요. 새 암호를 입력하면 도장이 저장돼요.");
+    if (ok){ toast("새 암호로 인증했어요"); return true; }
+    return false;
+  }
   const k = kstNow(), now = `${Math.floor(k.ms/3600000)}:${String(Math.floor(k.ms/60000)%60).padStart(2,"0")}`;
   notice(`도장이 저장되지 않았어요. 화면을 새로고침한 뒤 다시 눌러 주세요. 계속 안 되면 [로그아웃] 후 다시 로그인해 주세요. (이 기기 시각 ${now} · ${P.cur}교시)`);
   toast("도장이 저장되지 않았어요. 위쪽 안내를 확인해 주세요");
@@ -956,9 +962,9 @@ async function saveAdmin(u, code){
     throw e;
   }
 }
-async function pinFlow(u){
+async function pinFlow(u, firstMsg){
   pinBusy = true;
-  let msg = "";
+  let msg = firstMsg || "";
   try {
     while (true){
       const left = pinLockLeft();
@@ -1204,7 +1210,7 @@ $("#feed").addEventListener("click", e=>{
 $("#loginBtn").addEventListener("click", toggleLogin);
 
 /* ---------- 최신 버전 자동 반영: 예전 화면이 남아 있으면 스스로 새로고침 ---------- */
-const APP_VERSION = "2026-12-10b";
+const APP_VERSION = "2026-12-10c";
 async function checkVersion(){
   if (pinBusy || !$("#pin").hidden || !$("#nickDlg").hidden) return;          // 로그인 중에는 건드리지 않기
   try {
